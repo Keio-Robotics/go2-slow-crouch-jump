@@ -112,6 +112,10 @@ setsid bash -c "source <unitree_ros2>/setup.sh; cd ~/go2-slow-crouch-jump; \
 tail -f run.log
 ```
 
+## 段からの飛び降り（シミュレーション）
+
+`sim_landing/` に、記録した FrontJump の再生で踏み切り、着地だけを強化学習した方策で行う、段（0〜0.5 m）からの飛び降りの Isaac Lab 実装があります。学習済みモデルと動画も入っています。詳しくは [sim_landing/README.md](sim_landing/README.md) を見てください（シミュレーションのみ、実機は未実施）。
+
 ## 既知の問題
 
 - **長時間しゃがみでの過熱**: 記録したときの立ち姿勢が左右非対称だと、脚同士が押し合い、特定の関節がトルクを出し続けます。

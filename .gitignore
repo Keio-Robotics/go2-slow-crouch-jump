@@ -4,3 +4,6 @@ __pycache__/
 *.mp4
 *.npy
 *.log
+!sim_landing/videos/*.mp4
+sim_landing/results/
+sim_landing/logs/
