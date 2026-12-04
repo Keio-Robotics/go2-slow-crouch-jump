@@ -60,6 +60,9 @@ class LandingControlTests(unittest.TestCase):
         action._env = SimpleNamespace(cfg=SimpleNamespace(policy_kp=60., policy_kd=3., handover_blend_s=.1),
             handover_pose=torch.tensor([[.3, -.3]]), episode_length_buf=torch.tensor([0]),
             step_dt=.02, hold_replay_pose=False, debug_dump=None)
+        action._env.delayed_replay = lambda: None
+        action._env.land = SimpleNamespace(
+            policy_age=lambda: action._env.episode_length_buf * action._env.step_dt)
         action.apply_actions()
         torch.testing.assert_close(captured[-1], torch.tensor([[3., -3.]]))
         action._env.episode_length_buf[:] = 5
@@ -73,29 +76,30 @@ class LandingControlTests(unittest.TestCase):
 class LandingRewardTests(unittest.TestCase):
     def fixture(self):
         self.touch = torch.ones(1, 4, dtype=torch.bool)
-        state = SimpleNamespace(landed=torch.tensor([True]), box_landing=torch.tensor([False]),
+        state = SimpleNamespace(track=torch.tensor([True]), switched=torch.tensor([True]),
             failed=torch.tensor([False]), tilt=torch.tensor([0.]), contacts=lambda: self.touch)
         robot = SimpleNamespace(data=SimpleNamespace(root_pos_w=torch.tensor([[0., 0., .32]]),
-            root_lin_vel_w=torch.zeros(1, 3), root_ang_vel_w=torch.zeros(1, 3)))
+            root_lin_vel_w=torch.zeros(1, 3), root_ang_vel_w=torch.zeros(1, 3),
+            root_ang_vel_b=torch.zeros(1, 3), projected_gravity_b=torch.tensor([[0., 0., -1.]])))
         return SimpleNamespace(land=state, scene={"robot": robot}, cfg=SimpleNamespace(stand_height=.32))
 
     def test_same_height_stationary_heap_cannot_collect_full_landing_rewards(self):
         env = self.fixture()
-        healthy = {term: mdp.reward(env, term).item() for term in ("height", "linear", "angular", "feet")}
+        healthy = {term: mdp.reward(env, term).item() for term in ("upright", "height", "linear", "feet")}
         env.land.tilt[:] = math.radians(55)
         for term in healthy:
             self.assertLess(mdp.reward(env, term).item(), .05 * healthy[term])
         env.land.tilt.zero_()
         env.scene["robot"].data.root_pos_w[:, 2] = .16
-        for term in ("linear", "angular", "feet"):
+        for term in ("linear", "feet"):
             self.assertLess(mdp.reward(env, term).item(), .05 * healthy[term])
 
     def test_airborne_box_and_failure_gates_and_partial_support(self):
         env = self.fixture()
-        for field in ("landed", "box_landing", "failed"):
+        for field in ("track", "switched", "failed"):
             original = getattr(env.land, field).clone()
             getattr(env.land, field).logical_not_()
-            for term in ("height", "linear", "angular", "feet"):
+            for term in ("upright", "height", "linear", "angular", "feet"):
                 self.assertEqual(mdp.reward(env, term).item(), 0)
             getattr(env.land, field)[:] = original
         self.touch[:, 2:] = False
@@ -103,6 +107,22 @@ class LandingRewardTests(unittest.TestCase):
         self.touch[:] = True
         self.assertGreater(partial, 0)
         self.assertGreater(mdp.reward(env, "feet").item(), partial)
+
+    def test_level_and_rate_penalties_grow_away_from_zero(self):
+        env = self.fixture()
+        data = env.scene["robot"].data
+        self.assertEqual(mdp.reward(env, "level").item(), 0)
+        levels = []
+        for deg in (5, 10, 20):
+            a = math.radians(deg)
+            data.projected_gravity_b[:] = torch.tensor([[math.sin(a), 0., -math.cos(a)]])  # pitch
+            levels.append(mdp.reward(env, "level").item())
+        self.assertTrue(levels[0] < levels[1] < levels[2])
+        data.projected_gravity_b[:] = torch.tensor([[0., math.sin(.2), -math.cos(.2)]])  # roll
+        self.assertAlmostEqual(mdp.reward(env, "level").item(), .04, places=5)
+        data.root_ang_vel_b[:] = torch.tensor([[1., 0., 2.]])
+        self.assertAlmostEqual(mdp.reward(env, "roll_rate").item(), 1.)
+        self.assertAlmostEqual(mdp.reward(env, "yaw_rate").item(), 4.)
 
 
 if __name__ == "__main__":

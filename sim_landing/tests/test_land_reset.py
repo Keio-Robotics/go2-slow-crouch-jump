@@ -38,7 +38,9 @@ def fixture():
     def snapshot(ids):
         s.last_episode = {key: torch.zeros(3) for key in (
             "four_feet_fraction", "max_stable_s", "final_height_m", "final_lin_speed",
-            "final_ang_speed", "policy_saturated_fraction", "final_tilt_rad")}
+            "final_ang_speed", "policy_saturated_fraction", "final_tilt_rad", "flight_s",
+            "max_nose_down_rad", "rear_air_s", "peak_front_calf_ratio", "peak_rear_calf_ratio",
+            "handover_delay_s")}
         s.last_episode["landed"] = torch.ones(3, dtype=torch.bool)
     s.snapshot = Mock(side_effect=snapshot)
     def reset(ids):

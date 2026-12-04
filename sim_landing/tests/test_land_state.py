@@ -37,6 +37,7 @@ def fixture():
     state = LandingState(env)
     env.land = state
     state.track[:] = True
+    state.switched[:] = True  # fixture starts at a zero-delay policy switch
     return state, roots, feet, raw, robot
 
 

@@ -52,6 +52,15 @@ class Rewards:
     angular = Rew(func=mdp.reward, weight=1.0, params={"term": "angular"})
     feet = Rew(func=mdp.reward, weight=1.0, params={"term": "feet"})
     torque = Rew(func=mdp.reward, weight=-0.0002, params={"term": "torque"})
+    # At calf saturation: .0032 * (.25 * 45.43)^2 == .0002 * 45.43^2.
+    knee_overload = Rew(func=mdp.reward, weight=-0.0032, params={"term": "knee_overload"})
+    pitch_down = Rew(func=mdp.reward, weight=-10.0, params={"term": "pitch_down"})
+    rear_air = Rew(func=mdp.reward, weight=-1.0, params={"term": "rear_air"})
+    # 10 deg roll or pitch -> -0.6/s, 30 deg -> -5.5/s (cf. upright max +2/s).
+    level = Rew(func=mdp.reward, weight=-20.0, params={"term": "level"})
+    # Body-frame rates over the whole policy phase: 1 rad/s -> -1/s each.
+    roll_rate = Rew(func=mdp.reward, weight=-1.0, params={"term": "roll_rate"})
+    yaw_rate = Rew(func=mdp.reward, weight=-1.0, params={"term": "yaw_rate"})
     impact = Rew(func=mdp.reward, weight=-0.00002, params={"term": "impact"})
     near_limit = Rew(func=mdp.reward, weight=-0.5, params={"term": "near_limit"})
     joint_limits = Rew(func=base_mdp.joint_pos_limits, weight=-2.0)
@@ -101,8 +110,15 @@ class Go2LandEnvCfg(ManagerBasedRLEnvCfg):
     handover_blend_s: float = 0.10
     recorded_travel: float = 0.5
     spawn_jitter: float = 0.03
-    velocity_perturbation: float = 0.10
-    angular_perturbation: float = 0.15
+    # Heading-aligned forward/lateral, world vertical; added at true lift-off.
+    takeoff_dvx_range: tuple = (-0.2, 0.5)
+    takeoff_dvy_range: tuple = (-0.15, 0.15)
+    takeoff_dvz_range: tuple = (0.0, 1.0)
+    takeoff_roll_rate_range: tuple = (-0.5, 0.5)
+    takeoff_pitch_rate_range: tuple = (-1.5, 1.5)
+    takeoff_yaw_rate_range: tuple = (-0.3, 0.3)
+    takeoff_pitch_offset_range: tuple = (-0.08, 0.08)
+    handover_delay_range: tuple = (0.0, 0.05)  # seconds, rounded to nearest physics tick
     use_cache: bool = True
     cache_batches: int = 1  # N simulated samples per height per batch
     curriculum_enabled: bool = True
@@ -113,7 +129,9 @@ class Go2LandEnvCfg(ManagerBasedRLEnvCfg):
         self.decimation = 4
         self.sim.dt = 0.005
         self.sim.render_interval = 4
-        self.episode_length_s = 4.0  # flight + recovery + the unchanged 1 s stable hold
+        # Even ~0.65 s flight (vz~2.2 m/s, 0.5 m drop) leaves >3 s;
+        # enough for recovery plus the unchanged 1 s stable hold.
+        self.episode_length_s = 10.0  # was 4.0; longer hold so the policy learns to stay still (obs clock still saturates at 4 s)
         self.is_finite_horizon = True
         self.scene.contact_forces.update_period = self.sim.dt
         self.actions.joint_pos.class_type = mdp.LandingAction

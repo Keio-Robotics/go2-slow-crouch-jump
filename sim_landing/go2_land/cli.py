@@ -52,6 +52,9 @@ def summarize(base, height, stretch, mode):
     def mean(key, mask=None):
         v = saved[key] if mask is None else saved[key][mask]
         return v.float().mean().item() if v.numel() else None
+    def extrema(key, mask, reduce):
+        v = saved[key][mask]
+        return getattr(v, reduce)().item() if v.numel() else None
     groups = {}
     for group in ("hip", "thigh", "calf"):
         ids = [i for i, name in enumerate(names) if name.endswith(f"_{group}_joint")]
@@ -70,6 +73,18 @@ def summarize(base, height, stretch, mode):
         "handover_vz_m_s_mean": saved["handover_velocity"][:, 2].mean().item(),
         "handover_capped_fraction": mean("handover_capped"),
         "flight_time_s_mean": mean("flight_s", landed),
+        "flight_time_s_min": extrema("flight_s", landed, "min"),
+        "flight_time_s_max": extrema("flight_s", landed, "max"),
+        "handover_delay_s_mean": mean("handover_delay_s"),
+        "max_nose_down_deg_mean": math.degrees(mean("max_nose_down_rad", landed)) if landed.any() else None,
+        "max_nose_down_deg": math.degrees(extrema("max_nose_down_rad", landed, "max")) if landed.any() else None,
+        "rear_air_time_s_mean": mean("rear_air_s"),
+        "peak_front_calf_ratio_mean": mean("peak_front_calf_ratio"),
+        "peak_front_calf_ratio": saved["peak_front_calf_ratio"].max().item(),
+        "peak_rear_calf_ratio_mean": mean("peak_rear_calf_ratio"),
+        "peak_rear_calf_ratio": saved["peak_rear_calf_ratio"].max().item(),
+        "knee_overload_nm2_s_mean": mean("knee_overload_integral"),
+        "pitch_down_rad2_s_mean": mean("pitch_down_integral"),
         "landing_distance_past_edge_m_mean": mean("landing_distance", lower),
         "peak_foot_force_n": saved["peak_foot_force"].max().item(),
         "max_tilt_deg": math.degrees(saved["max_tilt_rad"].max().item()),
@@ -101,7 +116,7 @@ def table(results, mode):
                 f"{100*r['first_touchdown_lower_fraction']:.1f} {100*r['cleared_edge_fraction']:.1f} "
                 f"{100*r['handover_capped_fraction']:.1f} {r['joint_groups']['calf']['peak_abs_torque_nm']:.2f}")
     else:
-        lines = ["height stretch success[%] land[m] hip[Nm/limit] thigh[Nm/limit] calf[Nm/limit] sat[%] foot[N] tilt[deg] policy_sat[%] final_z[m] final_tilt[deg] feet stable[s]"]
+        lines = ["height stretch success[%] land[m] hip[Nm/limit] thigh[Nm/limit] calf[Nm/limit] sat[%] foot[N] tilt[deg] policy_sat[%] final_z[m] final_tilt[deg] feet stable[s] flight_mean/min/max[s] nose_down_max[deg] rear_air_mean[s] front_calf_peak[limit] rear_calf_peak[limit]"]
         for r in results:
             groups = " ".join(f"{g['peak_abs_torque_nm']:.2f}/{g['peak_effort_limit_ratio']:.3f}"
                               for g in r["joint_groups"].values())
@@ -109,7 +124,10 @@ def table(results, mode):
                 f"{fmt(r['landing_distance_past_edge_m_mean'])} {groups} "
                 f"{100*r['saturation_fraction']:.2f} {r['peak_foot_force_n']:.1f} {r['max_tilt_deg']:.1f} "
                 f"{100*r['policy_saturation_fraction']:.2f} {r['final_height_m_mean']:.3f} "
-                f"{r['final_tilt_deg_mean']:.1f} {r['final_foot_contacts_mean']:.1f} {r['max_stable_s_mean']:.2f}")
+                f"{r['final_tilt_deg_mean']:.1f} {r['final_foot_contacts_mean']:.1f} {r['max_stable_s_mean']:.2f} "
+                f"{fmt(r.get('flight_time_s_mean'))}/{fmt(r.get('flight_time_s_min'))}/{fmt(r.get('flight_time_s_max'))} "
+                f"{fmt(r.get('max_nose_down_deg'))} {fmt(r.get('rear_air_time_s_mean'))} "
+                f"{fmt(r.get('peak_front_calf_ratio'))} {fmt(r.get('peak_rear_calf_ratio'))}")
     return "\n".join(lines) + "\n"
 
 
@@ -133,12 +151,22 @@ def run_worker(args, mode):
     cfg.crouch_stretch = args.crouch_stretch
     cfg.trajectory_path = args.trajectory
     cfg.recorded_travel = args.recorded_travel
+    if args.episode_s:
+        cfg.episode_length_s = args.episode_s  # longer viewing window; policy obs clock saturates at 4 s anyway
     pin_land_height(cfg, args.height)
+    condition = "nominal" if mode == "check" or args.nominal else args.handover_condition
     if mode == "check" or args.nominal:
         cfg.events.friction = None
         cfg.events.mass = None
-        cfg.velocity_perturbation = 0.0
-        cfg.angular_perturbation = 0.0
+    if condition in ("nominal", "real-like"):
+        for name in ("takeoff_dvx_range", "takeoff_dvy_range", "takeoff_dvz_range",
+                     "takeoff_roll_rate_range", "takeoff_pitch_rate_range", "takeoff_yaw_rate_range",
+                     "takeoff_pitch_offset_range", "handover_delay_range"):
+            setattr(cfg, name, (0.0, 0.0))
+        if condition == "real-like":
+            cfg.takeoff_dvx_range = (0.1, 0.1)
+            cfg.takeoff_dvz_range = (0.9, 0.9)
+            cfg.handover_delay_range = (0.035, 0.035)
     base = Go2LandEnv(cfg=cfg, render_mode="rgb_array" if args.video else None)
     if args.debug_dump:
         from .debug import ReplayDebugDump
@@ -199,12 +227,18 @@ def run_worker(args, mode):
     result["policy_kd"] = cfg.policy_kd
     result["handover_blend_s"] = cfg.handover_blend_s
     result["episode_length_s"] = cfg.episode_length_s
+    result["handover_condition"] = condition
+    result["takeoff_ranges"] = {name: getattr(cfg, name) for name in (
+        "takeoff_dvx_range", "takeoff_dvy_range", "takeoff_dvz_range",
+        "takeoff_roll_rate_range", "takeoff_pitch_rate_range", "takeoff_yaw_rate_range",
+        "takeoff_pitch_offset_range", "handover_delay_range")}
     result["checkpoint"] = str(Path(args.checkpoint).expanduser().resolve()) if mode == "eval" else None
     result["physics_hz"] = 200
     result["policy_hz"] = 50
     result["load_window"] = "settle + replay + policy/pose hold through first termination/timeout"
     result["saturation_definition"] = "fraction of 200 Hz samples with any computed effort clipped by hard URDF effort cap"
-    result["flight_time_definition"] = "handover to first foot force >5 N; null without touchdown"
+    result["flight_time_definition"] = "true all-feet lift-off to first foot force >5 N, including replay delay; null without touchdown"
+    result["landing_load_window"] = "front/rear calf peaks and rear-air from lift-off; nose-down peak from first touchdown"
     result["spawn_jitter_m"] = cfg.spawn_jitter
     result["seed"] = args.seed
     result["nominal_dynamics"] = mode == "check" or args.nominal
@@ -239,8 +273,11 @@ def main(mode):
     parser.add_argument("--video", action="store_true", help="Env 0 including the reset-time replay; MP4 beside each case JSON.")
     parser.add_argument("--debug_dump", metavar="PATH",
                         help="Save every physics tick to NPZ (check only; one height/stretch, num_envs=1, no video).")
-    parser.add_argument("--nominal", action="store_true", help="Disable friction/mass/velocity perturbations (check always does).")
+    parser.add_argument("--nominal", action="store_true", help="Disable all takeoff perturbations, handover delay, and friction/mass randomization (check always does).")
+    parser.add_argument("--handover_condition", choices=("randomized", "nominal", "real-like"), default="randomized",
+                        help="Eval: nominal has no takeoff perturbation or delay; real-like fixes dvz=.9, dvx=.1, delay=.035, all other deltas zero. Dynamics randomization remains enabled unless --nominal is used.")
     parser.add_argument("--timeout", type=float, default=1800, help="Maximum seconds per child process.")
+    parser.add_argument("--episode_s", type=float, default=None, help="Override the 4 s episode length (e.g. longer videos).")
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--height", type=float, default=0.0, help=argparse.SUPPRESS)
     parser.add_argument("--crouch_stretch", type=float, default=3.0, help=argparse.SUPPRESS)
@@ -253,6 +290,10 @@ def main(mode):
         parser.error("Checkpoint file does not exist")
     if mode == "eval" and args.controller != "replay-hold":
         parser.error("--controller is for check_land_replay.py; eval_land.py uses the checkpoint")
+    if args.nominal and args.handover_condition == "real-like":
+        parser.error("--nominal conflicts with --handover_condition real-like")
+    if mode == "check" and args.handover_condition != "randomized":
+        parser.error("--handover_condition is for eval_land.py; check always uses nominal handover")
     if args.debug_dump and (mode != "check" or args.num_envs != 1 or args.video
                            or (not args.worker and (len(args.heights) != 1 or len(args.stretches) != 1))):
         parser.error("--debug_dump requires check mode, one height/stretch, --num_envs 1, and no --video")
@@ -284,6 +325,7 @@ def main(mode):
             cmd = [sys.executable, str(Path(sys.argv[0]).resolve()), "--worker", "--height", str(height),
                    "--crouch_stretch", str(stretch), "--num_envs", str(args.num_envs),
                    "--seed", str(args.seed), "--device", args.device,
+                   "--handover_condition", args.handover_condition,
                    "--trajectory", args.trajectory, "--recorded_travel", str(args.recorded_travel), "--out", str(case)]
             if args.checkpoint:
                 cmd += ["--checkpoint", str(Path(args.checkpoint).expanduser().resolve())]
@@ -291,6 +333,8 @@ def main(mode):
                 cmd += ["--controller", args.controller]
             if args.video:
                 cmd.append("--video")
+            if args.episode_s:
+                cmd += ["--episode_s", str(args.episode_s)]
             if args.nominal:
                 cmd.append("--nominal")
             if args.debug_dump:

@@ -252,6 +252,8 @@ def main():
     runner = OnPolicyRunner(env, agent_cfg.to_dict(), log_dir=log_dir, device=agent_cfg.device)
     if args_cli.resume is not None:
         print(f"[INFO] resuming from: {args_cli.resume}", flush=True)
+        # Full runner load retains actor/critic observation normalizers as well
+        # as model/optimizer/iteration state (land model_2749.pt is compatible).
         runner.load(args_cli.resume)
 
     dump_yaml(os.path.join(log_dir, "params", "env.yaml"), env_cfg)

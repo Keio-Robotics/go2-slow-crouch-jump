@@ -1,0 +1,4 @@
+height stretch success[%] land[m] hip[Nm/limit] thigh[Nm/limit] calf[Nm/limit] sat[%] foot[N] tilt[deg] policy_sat[%] final_z[m] final_tilt[deg] feet stable[s] flight_mean/min/max[s] nose_down_max[deg] rear_air_mean[s] front_calf_peak[limit] rear_calf_peak[limit]
+0.00 3.0 100.0 0.778 23.70/1.000 23.70/1.000 45.43/1.000 0.37 775.6 12.9 0.27 0.269 5.3 4.0 27.78 0.480/0.480/0.480 8.031 0.060 1.000 1.000
+0.30 3.0 100.0 0.933 23.70/1.000 23.70/1.000 45.43/1.000 0.45 837.6 13.3 0.35 0.307 3.9 4.0 28.58 0.575/0.575/0.575 2.969 0.000 1.000 1.000
+0.50 3.0 100.0 1.027 23.70/1.000 23.70/1.000 45.43/1.000 0.64 895.3 15.7 0.55 0.305 3.9 4.0 29.04 0.625/0.625/0.625 3.147 0.080 1.000 0.970
